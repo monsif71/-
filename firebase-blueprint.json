@@ -1,0 +1,483 @@
+{
+  "entities": {
+    "AttendeeProfile": {
+      "title": "AttendeeProfile",
+      "description": "Registered conference attendee/applicant profile, approval status, and personal IDC5-XXXX QR ticket pass.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the attendee."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Attendee full name printed on ticket and attendance certificate."
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified Google account email."
+        },
+        "username": {
+          "type": "string",
+          "description": "Unique lowercased conference username (3-30 chars: a-z, 0-9, ., _)."
+        },
+        "nationalId": {
+          "type": "string",
+          "description": "National ID number provided during pre-registration."
+        },
+        "qualification": {
+          "type": "string",
+          "enum": ["STUDENT", "DOCTOR"],
+          "description": "Academic/professional qualification (Student or Doctor)."
+        },
+        "requestedAccountType": {
+          "type": "string",
+          "enum": ["GUEST", "ORGANIZER", "DEAN"],
+          "description": "Account type requested during registration."
+        },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED"],
+          "description": "Account approval state (Guest approved by Organizer/Dean; Organizer approved by Dean only)."
+        },
+        "reviewedBy": {
+          "type": "string",
+          "description": "Email of the organizer or dean who reviewed the account."
+        },
+        "affiliation": {
+          "type": "string",
+          "description": "University, hospital, or clinic affiliation."
+        },
+        "specialty": {
+          "type": "string",
+          "description": "Dental specialty or academic rank."
+        },
+        "ticketCode": {
+          "type": "string",
+          "description": "Unique personal conference ticket code in IDC5-XXXX format."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "uid", "fullName", "email", "nationalId", "qualification",
+        "requestedAccountType", "approvalStatus", "ticketCode", "createdAt", "updatedAt"
+      ]
+    },
+    "AgendaBookmark": {
+      "title": "AgendaBookmark",
+      "description": "Session saved to an attendee's personal My Agenda list.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "description": "Referenced session document ID."
+        },
+        "savedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["sessionId", "savedAt"]
+    },
+    "ConferenceSession": {
+      "title": "ConferenceSession",
+      "description": "Scientific lecture or hands-on workshop in the 5th IDC Qena program.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "type": { "type": "string", "enum": ["LECTURE", "WORKSHOP"] },
+        "track": { "type": "string" },
+        "day": { "type": "string", "enum": ["Day 1", "Day 2"] },
+        "startTime": { "type": "string" },
+        "endTime": { "type": "string" },
+        "hall": { "type": "string" },
+        "speakerName": { "type": "string" },
+        "speakerId": { "type": "string" },
+        "description": { "type": "string" },
+        "capacity": { "type": "integer" },
+        "checkedInCount": { "type": "integer" },
+        "cmeHours": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["ON_TIME", "LIVE_NOW", "DELAYED", "ROOM_CHANGED", "COMPLETED"]
+        },
+        "statusNote": { "type": "string" },
+        "featured": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "title", "type", "track", "day", "startTime", "endTime",
+        "hall", "speakerName", "capacity", "checkedInCount",
+        "cmeHours", "status", "featured", "published", "createdAt", "updatedAt"
+      ]
+    },
+    "Speaker": {
+      "title": "Speaker",
+      "description": "Keynote speaker or hands-on workshop instructor.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "title": { "type": "string" },
+        "affiliation": { "type": "string" },
+        "country": { "type": "string" },
+        "specialty": { "type": "string" },
+        "bio": { "type": "string" },
+        "photoUrl": {
+          "type": "string",
+          "description": "HTTPS photo URL or center-cropped compressed JPEG base64 data URI portrait."
+        },
+        "featured": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name", "title", "affiliation", "country", "specialty",
+        "bio", "featured", "published", "createdAt", "updatedAt"
+      ]
+    },
+    "Partner": {
+      "title": "Partner",
+      "description": "Conference partner or sponsor grouped by tier.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "tier": { "type": "string", "enum": ["DIAMOND", "PLATINUM", "GOLD"] },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "boothNumber": { "type": "string" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "tier", "category", "description", "published", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Real-time conference announcement, hall alert, or schedule update.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": ["SCHEDULE", "HALL_ALERT", "HIGHLIGHT", "GENERAL"]
+        },
+        "hall": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorEmail": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "urgent": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title", "message", "category", "authorName",
+        "authorEmail", "authorUid", "urgent", "published", "createdAt"
+      ]
+    },
+    "Organizer": {
+      "title": "Organizer",
+      "description": "Authorized conference organizer keyed by lowercased Google email.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "name": { "type": "string" },
+        "assignedHall": { "type": "string" },
+        "addedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "name", "addedBy", "createdAt"]
+    },
+    "CheckinRecord": {
+      "title": "CheckinRecord",
+      "description": "Verified attendee visit record supporting multiple check-in and check-out visits per guest with automatic elapsed duration calculation.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string" },
+        "sessionTitle": { "type": "string" },
+        "sessionType": { "type": "string", "enum": ["GATE", "LECTURE", "WORKSHOP"] },
+        "hall": { "type": "string" },
+        "attendeeUid": { "type": "string" },
+        "attendeeName": { "type": "string" },
+        "attendeeEmail": { "type": "string" },
+        "ticketCode": { "type": "string" },
+        "organizerUid": { "type": "string" },
+        "organizerEmail": { "type": "string" },
+        "checkInMethod": { "type": "string", "enum": ["QR_SCAN", "MANUAL_ID", "QUICK_LIST"] },
+        "checkedInAt": { "type": "string", "format": "date-time" },
+        "visitStatus": { "type": "string", "enum": ["CHECKED_IN", "CHECKED_OUT"] },
+        "checkedOutAt": { "type": "string", "format": "date-time" },
+        "checkedOutByUid": { "type": "string" },
+        "checkedOutByEmail": { "type": "string" },
+        "checkOutMethod": { "type": "string", "enum": ["QR_SCAN", "MANUAL_ID", "QUICK_LIST"] },
+        "durationMinutes": { "type": "integer" },
+        "durationHours": { "type": "number" }
+      },
+      "required": [
+        "sessionId", "sessionTitle", "sessionType", "hall",
+        "attendeeUid", "attendeeName", "attendeeEmail", "ticketCode",
+        "organizerUid", "organizerEmail", "checkInMethod", "checkedInAt",
+        "visitStatus", "durationMinutes", "durationHours"
+      ]
+    },
+    "StaffNotification": {
+      "title": "StaffNotification",
+      "description": "Pre-registration approval notification (Guest requests sent to Organizers; Organizer requests routed exclusively to Dean).",
+      "type": "object",
+      "properties": {
+        "applicantUid": { "type": "string" },
+        "applicantName": { "type": "string" },
+        "applicantEmail": { "type": "string" },
+        "nationalId": { "type": "string" },
+        "qualification": { "type": "string", "enum": ["STUDENT", "DOCTOR"] },
+        "requestedAccountType": { "type": "string", "enum": ["GUEST", "ORGANIZER"] },
+        "targetApprover": { "type": "string", "enum": ["ORGANIZER", "DEAN"] },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "reviewedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "applicantUid", "applicantName", "applicantEmail", "nationalId",
+        "qualification", "requestedAccountType", "targetApprover", "status",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "GuestFrontPageConfig": {
+      "title": "GuestFrontPageConfig",
+      "description": "Dean-published Guest Home hero banner background image, bold headline, and normal copy.",
+      "type": "object",
+      "properties": {
+        "backgroundImageUrl": { "type": "string" },
+        "boldHeadline": { "type": "string" },
+        "normalWords": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "backgroundImageUrl", "boldHeadline", "normalWords", "updatedBy", "updatedAt"
+      ]
+    },
+    "FrontPageSlide": {
+      "title": "FrontPageSlide",
+      "description": "Individual Guest Home hero slide with its own Slide Image, Bold Word headline, and Normal Words text.",
+      "type": "object",
+      "properties": {
+        "slideImageUrl": { "type": "string" },
+        "boldHeadline": { "type": "string" },
+        "normalWords": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "published": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "slideImageUrl", "boldHeadline", "normalWords",
+        "sortOrder", "published", "updatedBy", "createdAt", "updatedAt"
+      ]
+    },
+    "UserNameClaim": {
+      "title": "UserNameClaim",
+      "description": "Unique lowercased username ownership record mapping username to Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string" },
+        "uid": { "type": "string" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["username", "uid", "createdAt"]
+    },
+    "UserCredentials": {
+      "title": "UserCredentials",
+      "description": "Owner-isolated salted PBKDF2 password hash stored under /users/{userId}/private/credentials.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "passwordHash", "updatedAt"]
+    },
+    "DeanAccess": {
+      "title": "DeanAccess",
+      "description": "Authorized Dean Google email record keyed by lowercased email.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "name": { "type": "string" },
+        "addedBy": { "type": "string" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "name", "addedBy", "createdAt"]
+    },
+    "DeanBootstrapLock": {
+      "title": "DeanBootstrapLock",
+      "description": "One-time immutable bootstrap lock document (/conferenceSettings/dean_bootstrap).",
+      "type": "object",
+      "properties": {
+        "claimedByUid": { "type": "string" },
+        "claimedByEmail": { "type": "string" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["claimedByUid", "claimedByEmail", "createdAt"]
+    },
+    "CertificateRecord": {
+      "title": "CertificateRecord",
+      "description": "Official 5th IDC Hurghada Certificate of Participation or Organizer Certificate (fixed 24 Hours) issued by the Dean.",
+      "type": "object",
+      "properties": {
+        "attendeeUid": { "type": "string" },
+        "recipientName": { "type": "string" },
+        "attendeeEmail": { "type": "string" },
+        "ticketCode": { "type": "string" },
+        "creditHours": { "type": "number" },
+        "certificateType": { "type": "string", "enum": ["PARTICIPATION", "ORGANIZER"] },
+        "certificateCode": { "type": "string" },
+        "eventTitle": { "type": "string" },
+        "issuedByUid": { "type": "string" },
+        "issuedByEmail": { "type": "string" },
+        "issuedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "attendeeUid", "recipientName", "attendeeEmail", "ticketCode",
+        "creditHours", "certificateCode", "eventTitle",
+        "issuedByUid", "issuedByEmail", "issuedAt", "updatedAt"
+      ]
+    },
+    "SpeakerCertificateRecord": {
+      "title": "SpeakerCertificateRecord",
+      "description": "Official 5th IDC Hurghada Certificate of Speaker issued by the Dean to a conference speaker.",
+      "type": "object",
+      "properties": {
+        "speakerId": { "type": "string" },
+        "speakerName": { "type": "string" },
+        "speakerTitle": { "type": "string" },
+        "affiliation": { "type": "string" },
+        "certificateCode": { "type": "string" },
+        "eventTitle": { "type": "string" },
+        "issuedByUid": { "type": "string" },
+        "issuedByEmail": { "type": "string" },
+        "issuedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "speakerId", "speakerName", "speakerTitle", "affiliation",
+        "certificateCode", "eventTitle",
+        "issuedByUid", "issuedByEmail", "issuedAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/AttendeeProfile" },
+      "description": "Attendee profile and personal QR ticket pass."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserCredentials" },
+      "description": "Owner-only salted password hash document (credentials)."
+    },
+    "/users/{userId}/agenda/{sessionId}": {
+      "schema": { "$ref": "#/entities/AgendaBookmark" },
+      "description": "Sessions saved to an attendee's personal agenda."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UserNameClaim" },
+      "description": "Unique username ownership registry without PII."
+    },
+    "/deans/{deanEmail}": {
+      "schema": { "$ref": "#/entities/DeanAccess" },
+      "description": "Verified Google emails authorized for Dean login and console management."
+    },
+    "/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ConferenceSession" },
+      "description": "Conference scientific lectures and hands-on workshops."
+    },
+    "/speakers/{speakerId}": {
+      "schema": { "$ref": "#/entities/Speaker" },
+      "description": "Featured speakers and clinical workshop instructors."
+    },
+    "/partners/{partnerId}": {
+      "schema": { "$ref": "#/entities/Partner" },
+      "description": "Conference partners and sponsors (DIAMOND, PLATINUM, GOLD)."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Real-time announcements, hall alerts, and schedule updates."
+    },
+    "/organizers/{organizerId}": {
+      "schema": { "$ref": "#/entities/Organizer" },
+      "description": "Authorized organizers authorized by the Dean via Google email."
+    },
+    "/checkins/{checkinId}": {
+      "schema": { "$ref": "#/entities/CheckinRecord" },
+      "description": "Verified attendee check-in and check-out visit logs with automatic duration tracking."
+    },
+    "/staffNotifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/StaffNotification" },
+      "description": "Approval notifications for new Guest and Organizer account registrations."
+    },
+    "/conferenceSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/GuestFrontPageConfig" },
+      "description": "Conference-wide display settings and one-time dean_bootstrap lock."
+    },
+    "/frontPageSlides/{slideId}": {
+      "schema": { "$ref": "#/entities/FrontPageSlide" },
+      "description": "Individual Guest Home hero carousel slides managed by the Dean."
+    },
+    "/certificates/{certificateId}": {
+      "schema": { "$ref": "#/entities/CertificateRecord" },
+      "description": "Official participation certificates issued by the Dean and delivered live to guests."
+    },
+    "/speakerCertificates/{speakerId}": {
+      "schema": { "$ref": "#/entities/SpeakerCertificateRecord" },
+      "description": "Official speaker certificates issued and previewed by the Dean for Congress Speakers."
+    }
+  }
+}

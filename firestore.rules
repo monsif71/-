@@ -1,0 +1,859 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared security primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+             request.auth.token.email is string &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isDean() {
+      return hasVerifiedEmail() &&
+             (request.auth.token.email.lower() == 'dr.monsif@gmail.com' ||
+              exists(/databases/$(database)/documents/deans/$(request.auth.token.email.lower())));
+    }
+
+    function isBootstrappingDean() {
+      return hasVerifiedEmail() &&
+             !exists(/databases/$(database)/documents/conferenceSettings/dean_bootstrap) &&
+             existsAfter(/databases/$(database)/documents/conferenceSettings/dean_bootstrap) &&
+             getAfter(/databases/$(database)/documents/conferenceSettings/dean_bootstrap).data.claimedByUid == request.auth.uid &&
+             getAfter(/databases/$(database)/documents/conferenceSettings/dean_bootstrap).data.claimedByEmail.lower() == request.auth.token.email.lower() &&
+             existsAfter(/databases/$(database)/documents/deans/$(request.auth.token.email.lower()));
+    }
+
+    function isOrganizer() {
+      return hasVerifiedEmail() &&
+             exists(/databases/$(database)/documents/organizers/$(request.auth.token.email.lower()));
+    }
+
+    function isStaff() {
+      return isDean() || isOrganizer();
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCheckinId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 256 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 120 && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidUsername(name) {
+      return name is string && name.size() >= 3 && name.size() <= 30 && name.matches('^[a-z0-9_.]{3,30}$');
+    }
+
+    function isValidUserNameRecord(data) {
+      return isValidUsername(data.username) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidCredentialRecord(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.passwordHash is string &&
+             data.passwordHash.size() >= 20 &&
+             data.passwordHash.size() <= 256 &&
+             data.passwordHash.matches('^pbkdf2_(sha256|sha1)\\$[0-9]{4,7}\\$[A-Za-z0-9+/=]+\\$[A-Za-z0-9+/=]+$') &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // Entity validation helpers
+    function isValidUser(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             (!('username' in data) || data.username == '' || isValidUsername(data.username)) &&
+             data.ticketCode is string && data.ticketCode.size() >= 6 && data.ticketCode.size() <= 20 &&
+             data.ticketCode.matches('^IDC5-[A-Z0-9]{4,10}$') &&
+             (!('nationalId' in data) ||
+              (data.nationalId is string &&
+               (data.nationalId.matches('^[0-9]{14}$') ||
+                ((isDean() || isBootstrappingDean() || isOrganizer()) && data.nationalId in ['DEAN-ADMIN', 'ORG-STAFF'])))) &&
+             (!('qualification' in data) || data.qualification in ['STUDENT', 'DOCTOR']) &&
+             (!('requestedAccountType' in data) || data.requestedAccountType in ['GUEST', 'ORGANIZER', 'DEAN']) &&
+             (!('approvalStatus' in data) || data.approvalStatus in ['PENDING', 'APPROVED', 'REJECTED']) &&
+             (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 120)) &&
+             (!('affiliation' in data) || (data.affiliation is string && data.affiliation.size() <= 100)) &&
+             (!('specialty' in data) || (data.specialty is string && data.specialty.size() <= 80)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStaffNotification(data) {
+      return data.applicantUid is string && data.applicantUid.size() >= 1 && data.applicantUid.size() <= 128 &&
+             data.applicantName is string && data.applicantName.size() >= 1 && data.applicantName.size() <= 80 &&
+             data.applicantEmail is string && data.applicantEmail.size() >= 3 && data.applicantEmail.size() <= 120 &&
+             data.nationalId is string && data.nationalId.matches('^[0-9]{14}$') &&
+             data.qualification in ['STUDENT', 'DOCTOR'] &&
+             data.requestedAccountType in ['GUEST', 'ORGANIZER'] &&
+             data.targetApprover in ['ORGANIZER', 'DEAN'] &&
+             data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 120)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAgendaBookmark(data) {
+      return data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 &&
+             isValidTimestamp(data.savedAt);
+    }
+
+    function isValidSession(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+             data.type in ['LECTURE', 'WORKSHOP'] &&
+             data.track is string && data.track.size() >= 1 && data.track.size() <= 60 &&
+             data.day in ['Day 1', 'Day 2'] &&
+             data.startTime is string && data.startTime.size() >= 1 && data.startTime.size() <= 20 &&
+             data.endTime is string && data.endTime.size() >= 1 && data.endTime.size() <= 20 &&
+             data.hall is string && data.hall.size() >= 1 && data.hall.size() <= 60 &&
+             data.speakerName is string && data.speakerName.size() >= 1 && data.speakerName.size() <= 80 &&
+             (!('speakerId' in data) || (data.speakerId is string && data.speakerId.size() <= 128)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
+             data.capacity is int && data.capacity >= 1 && data.capacity <= 2000 &&
+             data.checkedInCount is int && data.checkedInCount >= 0 && data.checkedInCount <= 5000 &&
+             (data.cmeHours is int || data.cmeHours is float) && data.cmeHours >= 0 && data.cmeHours <= 20 &&
+             data.status in ['ON_TIME', 'LIVE_NOW', 'DELAYED', 'ROOM_CHANGED', 'COMPLETED'] &&
+             (!('statusNote' in data) || (data.statusNote is string && data.statusNote.size() <= 200)) &&
+             data.featured is bool &&
+             data.published is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSpeaker(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.affiliation is string && data.affiliation.size() >= 1 && data.affiliation.size() <= 120 &&
+             data.country is string && data.country.size() >= 1 && data.country.size() <= 60 &&
+             data.specialty is string && data.specialty.size() >= 1 && data.specialty.size() <= 80 &&
+             data.bio is string && data.bio.size() >= 1 && data.bio.size() <= 600 &&
+             (!('photoUrl' in data) ||
+              (data.photoUrl is string &&
+               data.photoUrl.size() <= 150000 &&
+               (data.photoUrl == '' ||
+                data.photoUrl.matches('^https://.*') ||
+                data.photoUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')))) &&
+             data.featured is bool &&
+             data.published is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPartner(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             data.tier in ['DIAMOND', 'PLATINUM', 'GOLD'] &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 300 &&
+             (!('boothNumber' in data) || (data.boothNumber is string && data.boothNumber.size() <= 40)) &&
+             data.published is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAnnouncement(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.message is string && data.message.size() >= 2 && data.message.size() <= 500 &&
+             data.category in ['SCHEDULE', 'HALL_ALERT', 'HIGHLIGHT', 'GENERAL'] &&
+             (!('hall' in data) || (data.hall is string && data.hall.size() <= 60)) &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.authorEmail is string && data.authorEmail.size() >= 3 && data.authorEmail.size() <= 120 &&
+             data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             data.urgent is bool &&
+             data.published is bool &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidOrganizer(data, docEmailId) {
+      return data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             data.email.lower() == docEmailId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             (!('assignedHall' in data) || (data.assignedHall is string && data.assignedHall.size() <= 60)) &&
+             data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 128 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDeanRecord(data, docEmailId) {
+      return data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             data.email.lower() == docEmailId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 128 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidCheckin(data) {
+      return data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 &&
+             data.sessionTitle is string && data.sessionTitle.size() >= 1 && data.sessionTitle.size() <= 140 &&
+             data.sessionType in ['GATE', 'LECTURE', 'WORKSHOP'] &&
+             data.hall is string && data.hall.size() >= 1 && data.hall.size() <= 60 &&
+             data.attendeeUid is string && data.attendeeUid.size() >= 1 && data.attendeeUid.size() <= 128 &&
+             data.attendeeName is string && data.attendeeName.size() >= 1 && data.attendeeName.size() <= 80 &&
+             data.attendeeEmail is string && data.attendeeEmail.size() >= 3 && data.attendeeEmail.size() <= 120 &&
+             data.ticketCode is string && data.ticketCode.size() >= 6 && data.ticketCode.size() <= 20 &&
+             data.organizerUid is string && data.organizerUid.size() >= 1 && data.organizerUid.size() <= 128 &&
+             data.organizerEmail is string && data.organizerEmail.size() >= 3 && data.organizerEmail.size() <= 120 &&
+             data.checkInMethod in ['QR_SCAN', 'MANUAL_ID', 'QUICK_LIST'] &&
+             isValidTimestamp(data.checkedInAt) &&
+             (!('visitStatus' in data) || data.visitStatus in ['CHECKED_IN', 'CHECKED_OUT']) &&
+             (!('durationMinutes' in data) || (data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 4320)) &&
+             (!('durationHours' in data) || ((data.durationHours is int || data.durationHours is float) && data.durationHours >= 0 && data.durationHours <= 72)) &&
+             (!('checkedOutByUid' in data) || (data.checkedOutByUid is string && data.checkedOutByUid.size() >= 1 && data.checkedOutByUid.size() <= 128)) &&
+             (!('checkedOutByEmail' in data) || (data.checkedOutByEmail is string && data.checkedOutByEmail.size() >= 3 && data.checkedOutByEmail.size() <= 120)) &&
+             (!('checkOutMethod' in data) || data.checkOutMethod in ['QR_SCAN', 'MANUAL_ID', 'QUICK_LIST']) &&
+             (!('checkedOutAt' in data) || isValidTimestamp(data.checkedOutAt));
+    }
+
+    function isValidGuestFrontPage(data) {
+      return data.backgroundImageUrl is string &&
+             data.backgroundImageUrl.size() <= 220000 &&
+             (data.backgroundImageUrl == '' ||
+              data.backgroundImageUrl.matches('^https://.*') ||
+              data.backgroundImageUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')) &&
+             data.boldHeadline is string &&
+             data.boldHeadline.size() >= 1 &&
+             data.boldHeadline.size() <= 120 &&
+             data.normalWords is string &&
+             data.normalWords.size() <= 400 &&
+             data.updatedBy is string &&
+             data.updatedBy.size() >= 3 &&
+             data.updatedBy.size() <= 120 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFrontPageSlide(data) {
+      return data.slideImageUrl is string &&
+             data.slideImageUrl.size() <= 220000 &&
+             (data.slideImageUrl == '' ||
+              data.slideImageUrl.matches('^https://.*') ||
+              data.slideImageUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')) &&
+             data.boldHeadline is string &&
+             data.boldHeadline.size() >= 1 &&
+             data.boldHeadline.size() <= 120 &&
+             data.normalWords is string &&
+             data.normalWords.size() <= 400 &&
+             data.sortOrder is int &&
+             data.sortOrder >= 0 &&
+             data.sortOrder <= 1000 &&
+             data.published is bool &&
+             data.updatedBy is string &&
+             data.updatedBy.size() >= 3 &&
+             data.updatedBy.size() <= 120 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCertificate(data) {
+      return data.attendeeUid is string && data.attendeeUid.size() >= 1 && data.attendeeUid.size() <= 128 &&
+             data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 80 &&
+             data.attendeeEmail is string && data.attendeeEmail.size() >= 3 && data.attendeeEmail.size() <= 120 &&
+             data.ticketCode is string && data.ticketCode.size() >= 6 && data.ticketCode.size() <= 20 &&
+             data.ticketCode.matches('^IDC5-[A-Z0-9]{4,10}$') &&
+             (data.creditHours is int || data.creditHours is float) &&
+             data.creditHours >= 0 && data.creditHours <= 100 &&
+             (!('certificateType' in data) || data.certificateType in ['PARTICIPATION', 'ORGANIZER']) &&
+             (!('certificateType' in data) || data.certificateType != 'ORGANIZER' || (data.creditHours == 24 || data.creditHours == 24.0)) &&
+             data.certificateCode is string && data.certificateCode.size() >= 3 && data.certificateCode.size() <= 40 &&
+             data.certificateCode.matches('^[A-Z0-9_\\-]+$') &&
+             data.eventTitle is string && data.eventTitle.size() >= 2 && data.eventTitle.size() <= 120 &&
+             data.issuedByUid is string && data.issuedByUid.size() >= 1 && data.issuedByUid.size() <= 128 &&
+             data.issuedByEmail is string && data.issuedByEmail.size() >= 3 && data.issuedByEmail.size() <= 120 &&
+             isValidTimestamp(data.issuedAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isRegisteredOrganizerCertificateTarget(data) {
+      return get(/databases/$(database)/documents/users/$(data.attendeeUid)).data.requestedAccountType == 'ORGANIZER' ||
+             exists(/databases/$(database)/documents/organizers/$(data.attendeeEmail.lower()));
+    }
+
+    function isValidSpeakerCertificate(data) {
+      return data.speakerId is string && data.speakerId.size() >= 1 && data.speakerId.size() <= 128 &&
+             data.speakerName is string && data.speakerName.size() >= 2 && data.speakerName.size() <= 80 &&
+             data.speakerTitle is string && data.speakerTitle.size() >= 1 && data.speakerTitle.size() <= 80 &&
+             data.affiliation is string && data.affiliation.size() >= 1 && data.affiliation.size() <= 120 &&
+             data.certificateCode is string && data.certificateCode.size() >= 3 && data.certificateCode.size() <= 40 &&
+             data.certificateCode.matches('^IDC5-SPK-[A-Z0-9]+$') &&
+             data.eventTitle is string && data.eventTitle.size() >= 2 && data.eventTitle.size() <= 120 &&
+             data.issuedByUid is string && data.issuedByUid.size() >= 1 && data.issuedByUid.size() <= 128 &&
+             data.issuedByEmail is string && data.issuedByEmail.size() >= 3 && data.issuedByEmail.size() <= 120 &&
+             isValidTimestamp(data.issuedAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // 1. Attendee profiles & tickets
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isStaff());
+      allow list: if isSignedIn() && isStaff();
+
+      allow create: if hasVerifiedEmail() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().email.lower() == request.auth.token.email.lower() &&
+                       incoming().keys().hasAll([
+                         'uid', 'fullName', 'email', 'nationalId', 'qualification',
+                         'requestedAccountType', 'approvalStatus', 'ticketCode', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'uid', 'fullName', 'email', 'username', 'nationalId', 'qualification',
+                         'requestedAccountType', 'approvalStatus', 'affiliation', 'specialty',
+                         'ticketCode', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUser(incoming()) &&
+                       (
+                         ((isDean() || isBootstrappingDean()) &&
+                          incoming().requestedAccountType in ['GUEST', 'ORGANIZER', 'DEAN'] &&
+                          incoming().approvalStatus in ['PENDING', 'APPROVED']) ||
+                         (isOrganizer() &&
+                          incoming().requestedAccountType in ['GUEST', 'ORGANIZER'] &&
+                          incoming().approvalStatus in ['PENDING', 'APPROVED']) ||
+                         (incoming().requestedAccountType in ['GUEST', 'ORGANIZER'] &&
+                          incoming().approvalStatus == 'PENDING')
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUser(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().email == existing().email &&
+                       incoming().ticketCode == existing().ticketCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       (!('username' in existing()) || incoming().username == existing().username) &&
+                       (
+                         (request.auth.uid == userId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'affiliation', 'specialty', 'updatedAt'])) ||
+                         (isOrganizer() &&
+                          (!('requestedAccountType' in existing()) || existing().requestedAccountType == 'GUEST') &&
+                          incoming().approvalStatus in ['APPROVED', 'REJECTED'] &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'reviewedBy', 'updatedAt'])) ||
+                         ((isDean() || isBootstrappingDean()) &&
+                          request.auth.uid == userId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'approvalStatus', 'requestedAccountType', 'reviewedBy',
+                            'fullName', 'affiliation', 'specialty', 'qualification', 'username', 'nationalId', 'updatedAt'
+                          ])) ||
+                         (isDean() &&
+                          incoming().approvalStatus in ['PENDING', 'APPROVED', 'REJECTED'] &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'approvalStatus', 'requestedAccountType', 'reviewedBy',
+                            'fullName', 'affiliation', 'specialty', 'qualification', 'nationalId', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if isDean() && isValidId(userId);
+
+      // Owner-isolated salted password credentials (staff cannot read)
+      match /private/{docId} {
+        allow get: if isSignedIn() &&
+                      isValidId(userId) &&
+                      docId == 'credentials' &&
+                      request.auth.uid == userId;
+        allow list: if false;
+        allow create, update: if isSignedIn() &&
+                                 isValidId(userId) &&
+                                 docId == 'credentials' &&
+                                 request.auth.uid == userId &&
+                                 incoming().uid == request.auth.uid &&
+                                 incoming().keys().hasAll(['uid', 'passwordHash', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['uid', 'passwordHash', 'updatedAt']) &&
+                                 isValidCredentialRecord(incoming());
+        allow delete: if isDean() && isValidId(userId) && docId == 'credentials';
+      }
+
+      // Personal agenda bookmarks (user-scoped subcollection)
+      match /agenda/{sessionId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(sessionId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(sessionId) &&
+                         request.auth.uid == userId &&
+                         incoming().sessionId == sessionId &&
+                         incoming().keys().hasAll(['sessionId', 'savedAt']) &&
+                         incoming().keys().hasOnly(['sessionId', 'savedAt']) &&
+                         isValidAgendaBookmark(incoming());
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(sessionId) && request.auth.uid == userId;
+      }
+    }
+
+    // 1b. Unique Username Registry (maps lowercased username -> owner UID; no PII)
+    match /usernames/{username} {
+      allow get: if isSignedIn() && isValidUsername(username);
+      allow list: if false;
+      allow create: if hasVerifiedEmail() &&
+                       isValidUsername(username) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().username == username &&
+                       incoming().keys().hasAll(['username', 'uid', 'createdAt']) &&
+                       incoming().keys().hasOnly(['username', 'uid', 'createdAt']) &&
+                       isValidUserNameRecord(incoming());
+      allow update: if false;
+      allow delete: if isDean() && isValidUsername(username);
+    }
+
+    // 2. Scientific Program Sessions (Lectures & Workshops)
+    match /sessions/{sessionId} {
+      allow get: if isSignedIn() && isValidId(sessionId) && (isStaff() || existing().published == true);
+      allow list: if isSignedIn() && (isStaff() || resource.data.published == true);
+
+      allow create: if isDean() &&
+                       isValidId(sessionId) &&
+                       incoming().keys().hasAll(['title', 'type', 'track', 'day', 'startTime', 'endTime', 'hall', 'speakerName', 'capacity', 'checkedInCount', 'cmeHours', 'status', 'featured', 'published', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'type', 'track', 'day', 'startTime', 'endTime', 'hall', 'speakerName', 'speakerId', 'description', 'capacity', 'checkedInCount', 'cmeHours', 'status', 'statusNote', 'featured', 'published', 'createdAt', 'updatedAt']) &&
+                       isValidSession(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(sessionId) &&
+                       isValidSession(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isDean() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'type', 'track', 'day', 'startTime', 'endTime',
+                           'hall', 'speakerName', 'speakerId', 'description',
+                           'capacity', 'checkedInCount', 'cmeHours', 'status',
+                           'statusNote', 'featured', 'published', 'updatedAt'
+                         ])) ||
+                         (isOrganizer() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'checkedInCount', 'status', 'statusNote', 'updatedAt'
+                          ]) &&
+                          (incoming().checkedInCount == existing().checkedInCount ||
+                           incoming().checkedInCount == existing().checkedInCount + 1 ||
+                           (existing().checkedInCount > 0 && incoming().checkedInCount == existing().checkedInCount - 1)))
+                       );
+
+      allow delete: if isDean() && isValidId(sessionId);
+    }
+
+    // 3. Speakers
+    match /speakers/{speakerId} {
+      allow get: if isSignedIn() && isValidId(speakerId) && (isStaff() || existing().published == true);
+      allow list: if isSignedIn() && (isStaff() || resource.data.published == true);
+
+      allow create: if isDean() &&
+                       isValidId(speakerId) &&
+                       incoming().keys().hasAll(['name', 'title', 'affiliation', 'country', 'specialty', 'bio', 'featured', 'published', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'title', 'affiliation', 'country', 'specialty', 'bio', 'photoUrl', 'featured', 'published', 'createdAt', 'updatedAt']) &&
+                       isValidSpeaker(incoming());
+
+      allow update: if isDean() &&
+                       isValidId(speakerId) &&
+                       isValidSpeaker(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'title', 'affiliation', 'country', 'specialty',
+                         'bio', 'photoUrl', 'featured', 'published', 'updatedAt'
+                       ]);
+
+      allow delete: if isDean() && isValidId(speakerId);
+    }
+
+    // 4. Partners & Sponsors
+    match /partners/{partnerId} {
+      allow get: if isSignedIn() && isValidId(partnerId) && (isStaff() || existing().published == true);
+      allow list: if isSignedIn() && (isStaff() || resource.data.published == true);
+
+      allow create: if isDean() &&
+                       isValidId(partnerId) &&
+                       incoming().keys().hasAll(['name', 'tier', 'category', 'description', 'published', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'tier', 'category', 'description', 'boothNumber', 'published', 'createdAt', 'updatedAt']) &&
+                       isValidPartner(incoming());
+
+      allow update: if isDean() &&
+                       isValidId(partnerId) &&
+                       isValidPartner(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'tier', 'category', 'description', 'boothNumber', 'published', 'updatedAt'
+                       ]);
+
+      allow delete: if isDean() && isValidId(partnerId);
+    }
+
+    // 5. Real-Time Announcements & Hall Alerts
+    match /announcements/{announcementId} {
+      allow get: if isSignedIn() && isValidId(announcementId) && (isStaff() || existing().published == true);
+      allow list: if isSignedIn() && (isStaff() || resource.data.published == true);
+
+      allow create: if isSignedIn() &&
+                       isValidId(announcementId) &&
+                       isStaff() &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().authorEmail.lower() == request.auth.token.email.lower() &&
+                       incoming().keys().hasAll(['title', 'message', 'category', 'authorName', 'authorEmail', 'authorUid', 'urgent', 'published', 'createdAt']) &&
+                       incoming().keys().hasOnly(['title', 'message', 'category', 'hall', 'authorName', 'authorEmail', 'authorUid', 'urgent', 'published', 'createdAt']) &&
+                       isValidAnnouncement(incoming());
+
+      allow update: if isDean() &&
+                       isValidId(announcementId) &&
+                       isValidAnnouncement(incoming()) &&
+                       incoming().authorUid == existing().authorUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'message', 'category', 'hall', 'urgent', 'published'
+                       ]);
+
+      allow delete: if isDean() && isValidId(announcementId);
+    }
+
+    // 6. Authorized Organizers (keyed by lowercased Google email)
+    match /organizers/{organizerId} {
+      allow get: if isSignedIn() &&
+                    isValidEmailId(organizerId) &&
+                    (isDean() || (hasVerifiedEmail() && request.auth.token.email.lower() == organizerId));
+      allow list: if isDean();
+
+      allow create: if isDean() &&
+                       isValidEmailId(organizerId) &&
+                       incoming().addedBy == request.auth.uid &&
+                       incoming().keys().hasAll(['email', 'name', 'addedBy', 'createdAt']) &&
+                       incoming().keys().hasOnly(['email', 'name', 'assignedHall', 'addedBy', 'createdAt']) &&
+                       isValidOrganizer(incoming(), organizerId);
+
+      allow update: if isDean() &&
+                       isValidEmailId(organizerId) &&
+                       isValidOrganizer(incoming(), organizerId) &&
+                       incoming().email == existing().email &&
+                       incoming().addedBy == existing().addedBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'assignedHall']);
+
+      allow delete: if isDean() && isValidEmailId(organizerId);
+    }
+
+    // 6b. Authorized Dean Emails (keyed by lowercased verified Google email)
+    match /deans/{deanEmail} {
+      allow get: if isSignedIn() &&
+                    isValidEmailId(deanEmail) &&
+                    (isDean() || (hasVerifiedEmail() && request.auth.token.email.lower() == deanEmail));
+      allow list: if isDean();
+
+      allow create: if hasVerifiedEmail() &&
+                       isValidEmailId(deanEmail) &&
+                       incoming().addedBy == request.auth.uid &&
+                       incoming().keys().hasAll(['email', 'name', 'addedBy', 'createdAt']) &&
+                       incoming().keys().hasOnly(['email', 'name', 'addedBy', 'createdAt']) &&
+                       isValidDeanRecord(incoming(), deanEmail) &&
+                       (
+                         isDean() ||
+                         (request.auth.token.email.lower() == deanEmail && isBootstrappingDean())
+                       );
+
+      allow update: if false;
+      allow delete: if isDean() && isValidEmailId(deanEmail) && deanEmail != 'dr.monsif@gmail.com';
+    }
+
+    // 7. Verified Attendee Check-In & Check-Out Visits (supports multiple visits per guest + tamper-resistant duration)
+    match /checkins/{checkinId} {
+      allow get: if isSignedIn() &&
+                    isValidCheckinId(checkinId) &&
+                    (isStaff() || existing().attendeeUid == request.auth.uid);
+      allow list: if isSignedIn() && (isStaff() || resource.data.attendeeUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidCheckinId(checkinId) &&
+                       isStaff() &&
+                       incoming().organizerUid == request.auth.uid &&
+                       incoming().organizerEmail.lower() == request.auth.token.email.lower() &&
+                       incoming().visitStatus == 'CHECKED_IN' &&
+                       incoming().durationMinutes == 0 &&
+                       incoming().durationHours == 0 &&
+                       checkinId.matches('^' + incoming().sessionId + '_' + incoming().attendeeUid + '(_[0-9]{10,20})?$') &&
+                       incoming().keys().hasAll([
+                         'sessionId', 'sessionTitle', 'sessionType', 'hall',
+                         'attendeeUid', 'attendeeName', 'attendeeEmail', 'ticketCode',
+                         'organizerUid', 'organizerEmail', 'checkInMethod', 'checkedInAt',
+                         'visitStatus', 'durationMinutes', 'durationHours'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'sessionId', 'sessionTitle', 'sessionType', 'hall',
+                         'attendeeUid', 'attendeeName', 'attendeeEmail', 'ticketCode',
+                         'organizerUid', 'organizerEmail', 'checkInMethod', 'checkedInAt',
+                         'visitStatus', 'durationMinutes', 'durationHours'
+                       ]) &&
+                       isValidCheckin(incoming()) &&
+                       exists(/databases/$(database)/documents/users/$(incoming().attendeeUid)) &&
+                       get(/databases/$(database)/documents/users/$(incoming().attendeeUid)).data.approvalStatus == 'APPROVED' &&
+                       (incoming().sessionId == 'gate_main' || exists(/databases/$(database)/documents/sessions/$(incoming().sessionId)));
+
+      allow update: if isSignedIn() &&
+                       isValidCheckinId(checkinId) &&
+                       isStaff() &&
+                       (!('visitStatus' in existing()) || existing().visitStatus == 'CHECKED_IN') &&
+                       incoming().visitStatus == 'CHECKED_OUT' &&
+                       incoming().checkedOutByUid == request.auth.uid &&
+                       incoming().checkedOutByEmail.lower() == request.auth.token.email.lower() &&
+                       incoming().checkOutMethod in ['QR_SCAN', 'MANUAL_ID', 'QUICK_LIST'] &&
+                       isValidTimestamp(incoming().checkedOutAt) &&
+                       incoming().checkedOutAt >= existing().checkedInAt &&
+                       incoming().durationMinutes is int &&
+                       incoming().durationMinutes >= 0 &&
+                       incoming().durationMinutes <= 4320 &&
+                       (incoming().durationHours is int || incoming().durationHours is float) &&
+                       incoming().durationHours >= 0 &&
+                       incoming().durationHours <= 72 &&
+                       incoming().durationHours <= ((incoming().checkedOutAt.toMillis() - existing().checkedInAt.toMillis()) / 3600000.0) + 0.25 &&
+                       incoming().attendeeUid == existing().attendeeUid &&
+                       incoming().sessionId == existing().sessionId &&
+                       incoming().checkedInAt == existing().checkedInAt &&
+                       isValidCheckin(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'visitStatus', 'checkedOutAt', 'checkedOutByUid',
+                         'checkedOutByEmail', 'checkOutMethod', 'durationMinutes', 'durationHours'
+                       ]);
+
+      allow delete: if isDean() && isValidCheckinId(checkinId);
+    }
+
+    // 8. Registration Approval Notifications (Guest -> Organizer Only, Organizer -> Dean Only)
+    match /staffNotifications/{notificationId} {
+      allow get: if isSignedIn() &&
+                    isValidId(notificationId) &&
+                    (request.auth.uid == notificationId ||
+                     isDean() ||
+                     (isOrganizer() && existing().targetApprover == 'ORGANIZER'));
+      allow list: if isSignedIn() &&
+                     (isDean() ||
+                      (isOrganizer() && resource.data.targetApprover == 'ORGANIZER'));
+
+      allow create: if hasVerifiedEmail() &&
+                       isValidId(notificationId) &&
+                       request.auth.uid == notificationId &&
+                       incoming().applicantUid == request.auth.uid &&
+                       incoming().applicantEmail.lower() == request.auth.token.email.lower() &&
+                       incoming().status == 'PENDING' &&
+                       ((incoming().requestedAccountType == 'GUEST' && incoming().targetApprover == 'ORGANIZER') ||
+                        (incoming().requestedAccountType == 'ORGANIZER' && incoming().targetApprover == 'DEAN')) &&
+                       existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.requestedAccountType == incoming().requestedAccountType &&
+                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.nationalId == incoming().nationalId &&
+                       incoming().keys().hasAll([
+                         'applicantUid', 'applicantName', 'applicantEmail', 'nationalId',
+                         'qualification', 'requestedAccountType', 'targetApprover', 'status',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'applicantUid', 'applicantName', 'applicantEmail', 'nationalId',
+                         'qualification', 'requestedAccountType', 'targetApprover', 'status',
+                         'reviewedBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidStaffNotification(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(notificationId) &&
+                       isValidStaffNotification(incoming()) &&
+                       incoming().applicantUid == existing().applicantUid &&
+                       incoming().applicantEmail == existing().applicantEmail &&
+                       incoming().createdAt == existing().createdAt &&
+                       ((incoming().requestedAccountType == 'GUEST' && incoming().targetApprover == 'ORGANIZER') ||
+                        (incoming().requestedAccountType == 'ORGANIZER' && incoming().targetApprover == 'DEAN')) &&
+                       (
+                         (isDean() &&
+                          incoming().status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'reviewedBy', 'applicantName', 'nationalId',
+                            'qualification', 'requestedAccountType', 'targetApprover', 'updatedAt'
+                          ])) ||
+                         (isOrganizer() &&
+                          existing().targetApprover == 'ORGANIZER' &&
+                          existing().requestedAccountType == 'GUEST' &&
+                          incoming().requestedAccountType == existing().requestedAccountType &&
+                          incoming().targetApprover == existing().targetApprover &&
+                          incoming().status in ['APPROVED', 'REJECTED'] &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'updatedAt']))
+                       );
+
+      allow delete: if isDean() && isValidId(notificationId);
+    }
+
+    // 9. Conference-wide Display Settings & One-Time Dean Bootstrap Lock
+    match /conferenceSettings/{settingId} {
+      allow get: if isSignedIn() && settingId in ['guest_front_page', 'dean_bootstrap'];
+      allow list: if isDean();
+
+      allow create: if (isDean() &&
+                        settingId == 'guest_front_page' &&
+                        incoming().keys().hasAll([
+                          'backgroundImageUrl', 'boldHeadline', 'normalWords', 'updatedBy', 'updatedAt'
+                        ]) &&
+                        incoming().keys().hasOnly([
+                          'backgroundImageUrl', 'boldHeadline', 'normalWords', 'updatedBy', 'updatedAt'
+                        ]) &&
+                        incoming().updatedBy.lower() == request.auth.token.email.lower() &&
+                        isValidGuestFrontPage(incoming())) ||
+                       (hasVerifiedEmail() &&
+                        settingId == 'dean_bootstrap' &&
+                        !exists(/databases/$(database)/documents/conferenceSettings/dean_bootstrap) &&
+                        incoming().claimedByUid == request.auth.uid &&
+                        incoming().claimedByEmail.lower() == request.auth.token.email.lower() &&
+                        incoming().keys().hasAll(['claimedByUid', 'claimedByEmail', 'createdAt']) &&
+                        incoming().keys().hasOnly(['claimedByUid', 'claimedByEmail', 'createdAt']) &&
+                        isValidTimestamp(incoming().createdAt));
+
+      allow update: if isDean() &&
+                       settingId == 'guest_front_page' &&
+                       incoming().keys().hasAll([
+                         'backgroundImageUrl', 'boldHeadline', 'normalWords', 'updatedBy', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'backgroundImageUrl', 'boldHeadline', 'normalWords', 'updatedBy', 'updatedAt'
+                       ]) &&
+                       incoming().updatedBy.lower() == request.auth.token.email.lower() &&
+                       isValidGuestFrontPage(incoming());
+
+      allow delete: if isDean() && settingId == 'guest_front_page';
+    }
+
+    // 10. Guest Front Page Multi-Slide Carousel (Dean-managed)
+    match /frontPageSlides/{slideId} {
+      allow get: if isSignedIn() && isValidId(slideId) && (isDean() || existing().published == true);
+      allow list: if isSignedIn() && (isDean() || resource.data.published == true);
+
+      allow create: if isDean() &&
+                       isValidId(slideId) &&
+                       incoming().keys().hasAll([
+                         'slideImageUrl', 'boldHeadline', 'normalWords',
+                         'sortOrder', 'published', 'updatedBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'slideImageUrl', 'boldHeadline', 'normalWords',
+                         'sortOrder', 'published', 'updatedBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().updatedBy.lower() == request.auth.token.email.lower() &&
+                       isValidFrontPageSlide(incoming());
+
+      allow update: if isDean() &&
+                       isValidId(slideId) &&
+                       isValidFrontPageSlide(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedBy.lower() == request.auth.token.email.lower() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'slideImageUrl', 'boldHeadline', 'normalWords',
+                         'sortOrder', 'published', 'updatedBy', 'updatedAt'
+                       ]);
+
+      allow delete: if isDean() && isValidId(slideId);
+    }
+
+    // 11. Official Participation Certificates (Dean-issued, guest-private read)
+    match /certificates/{certificateId} {
+      allow get: if isSignedIn() &&
+                    isValidId(certificateId) &&
+                    (isDean() || request.auth.uid == certificateId || existing().attendeeUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (isDean() || resource.data.attendeeUid == request.auth.uid);
+
+      allow create: if isDean() &&
+                       isValidId(certificateId) &&
+                       certificateId == incoming().attendeeUid &&
+                       incoming().issuedByUid == request.auth.uid &&
+                       incoming().issuedByEmail.lower() == request.auth.token.email.lower() &&
+                       incoming().keys().hasAll([
+                         'attendeeUid', 'recipientName', 'attendeeEmail', 'ticketCode',
+                         'creditHours', 'certificateCode', 'eventTitle',
+                         'issuedByUid', 'issuedByEmail', 'issuedAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'attendeeUid', 'recipientName', 'attendeeEmail', 'ticketCode',
+                         'creditHours', 'certificateType', 'certificateCode', 'eventTitle',
+                         'issuedByUid', 'issuedByEmail', 'issuedAt', 'updatedAt'
+                       ]) &&
+                       isValidCertificate(incoming()) &&
+                       exists(/databases/$(database)/documents/users/$(incoming().attendeeUid)) &&
+                       (!isRegisteredOrganizerCertificateTarget(incoming()) ||
+                        ('certificateType' in incoming() &&
+                         incoming().certificateType == 'ORGANIZER' &&
+                         (incoming().creditHours == 24 || incoming().creditHours == 24.0))) &&
+                       (!('certificateType' in incoming()) ||
+                        incoming().certificateType != 'ORGANIZER' ||
+                        isRegisteredOrganizerCertificateTarget(incoming()));
+
+      allow update: if isDean() &&
+                       isValidId(certificateId) &&
+                       isValidCertificate(incoming()) &&
+                       incoming().attendeeUid == existing().attendeeUid &&
+                       incoming().issuedAt == existing().issuedAt &&
+                       incoming().issuedByUid == request.auth.uid &&
+                       incoming().issuedByEmail.lower() == request.auth.token.email.lower() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'recipientName', 'attendeeEmail', 'ticketCode', 'creditHours',
+                         'certificateType', 'certificateCode', 'eventTitle',
+                         'issuedByUid', 'issuedByEmail', 'updatedAt'
+                       ]) &&
+                       (!isRegisteredOrganizerCertificateTarget(incoming()) ||
+                        ('certificateType' in incoming() &&
+                         incoming().certificateType == 'ORGANIZER' &&
+                         (incoming().creditHours == 24 || incoming().creditHours == 24.0))) &&
+                       (!('certificateType' in incoming()) ||
+                        incoming().certificateType != 'ORGANIZER' ||
+                        isRegisteredOrganizerCertificateTarget(incoming()));
+
+      allow delete: if isDean() && isValidId(certificateId);
+    }
+
+    // 12. Official Speaker Certificates (Dean-issued & Dean-managed)
+    match /speakerCertificates/{speakerId} {
+      allow get, list: if isDean();
+
+      allow create: if isDean() &&
+                       isValidId(speakerId) &&
+                       speakerId == incoming().speakerId &&
+                       incoming().issuedByUid == request.auth.uid &&
+                       incoming().issuedByEmail.lower() == request.auth.token.email.lower() &&
+                       incoming().keys().hasAll([
+                         'speakerId', 'speakerName', 'speakerTitle', 'affiliation',
+                         'certificateCode', 'eventTitle',
+                         'issuedByUid', 'issuedByEmail', 'issuedAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'speakerId', 'speakerName', 'speakerTitle', 'affiliation',
+                         'certificateCode', 'eventTitle',
+                         'issuedByUid', 'issuedByEmail', 'issuedAt', 'updatedAt'
+                       ]) &&
+                       isValidSpeakerCertificate(incoming()) &&
+                       exists(/databases/$(database)/documents/speakers/$(incoming().speakerId));
+
+      allow update: if isDean() &&
+                       isValidId(speakerId) &&
+                       isValidSpeakerCertificate(incoming()) &&
+                       incoming().speakerId == existing().speakerId &&
+                       incoming().issuedAt == existing().issuedAt &&
+                       incoming().issuedByUid == request.auth.uid &&
+                       incoming().issuedByEmail.lower() == request.auth.token.email.lower() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'speakerName', 'speakerTitle', 'affiliation',
+                         'certificateCode', 'eventTitle',
+                         'issuedByUid', 'issuedByEmail', 'updatedAt'
+                       ]);
+
+      allow delete: if isDean() && isValidId(speakerId);
+    }
+  }
+}

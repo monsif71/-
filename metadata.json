@@ -1,0 +1,6 @@
+{
+  "name": "IDC Qena",
+  "description": "5th International Dental Congress at Qena University — scheduling, QR pass, check-in, and real-time conference management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
